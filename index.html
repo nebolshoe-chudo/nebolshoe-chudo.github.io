@@ -334,6 +334,30 @@ function updatePlayer(){
  refreshScene();
 }
 let ctx,decoded,harpNode,harpGain,harpPaused=false;
+// Do not resume on pageshow, focus or visibility changes. Only a user gesture unlocks sound.
+let quiet=false,session=0;
+function quietPage(){
+ if(!begun&&!launch.classList.contains('opening'))return;
+ quiet=true;
+ song.pause();
+ if(harpNode){
+   harpPaused=true;
+   harpGain.gain.cancelScheduledValues(ctx.currentTime);
+   harpGain.gain.setValueAtTime(0,ctx.currentTime);
+   ctx.suspend().catch(()=>{});
+ }
+ updatePlayer();
+}
+function allowSound(){
+ if(document.hidden)return false;
+ quiet=false;
+ return true;
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)quietPage()});
+document.addEventListener('freeze',quietPage);
+window.addEventListener('pagehide',quietPage);
+window.addEventListener('blur',quietPage);
+song.addEventListener('play',()=>{if(document.hidden||quiet)song.pause()});
 function prepareHarp(){
  if(!ctx){
    const AudioEngine=window.AudioContext||window.webkitAudioContext;
@@ -351,8 +375,9 @@ function fadeHarp(value,seconds){
  g.linearRampToValueAtTime(value,now+seconds);
 }
 async function startHarp(){
+ const currentSession=session;
  const buffer=await decoded;
- if(!finale)return;
+ if(!finale||currentSession!==session||quiet||document.hidden)return;
  if(!buffer||ctx.state!=='running'){
    song.loop=true;song.src=harpTrack;resumeMusic();return;
  }
@@ -363,10 +388,12 @@ async function startHarp(){
  harpNode.start();harpPaused=false;fadeHarp(1,1.4);updatePlayer();
 }
 async function resumeMusic(){
+ if(quiet||document.hidden)return;
  if(!begun)try{prepareHarp()}catch(e){decoded=null}
 
  try{
   await song.play();
+  if(quiet||document.hidden){song.pause();return}
   if(!begun){
    begun=true;launch.hidden=true;document.body.classList.add('playing');
    if(pendingFallback)fallback();
@@ -375,6 +402,8 @@ async function resumeMusic(){
  updatePlayer();
 }
 function restart(){
+ if(!allowSound())return;
+ session++;
  showGreeting(0);
  if(harpNode){
    fadeHarp(0,.08);harpNode.stop(ctx.currentTime+.09);harpNode=null;
@@ -391,6 +420,8 @@ song.addEventListener('ended',()=>{
 
 replay.onclick=restart;
 pauseBtn.onclick=()=>{
+ if(!allowSound())return;
+ if(finale&&!harpNode&&!song.loop){startHarp();return}
  if(!harpNode)return song.paused?resumeMusic():song.pause();
  const current=harpNode;
  harpPaused=!harpPaused;
@@ -460,7 +491,7 @@ const dust=Array.from({length:390},(_,i)=>{
 });
 let busy=false;
 launch.onclick=()=>{
- if(busy)return;
+ if(busy||!allowSound())return;
  busy=true;
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
  try{prepareHarp()}catch{}
@@ -487,7 +518,7 @@ launch.onclick=()=>{
    }
   }
   if(t<(reduced?1:4.35))requestAnimationFrame(animate);
-  else resumeMusic().then(()=>{if(!begun){busy=false;launch.classList.remove('opening');launch.onclick=resumeMusic}});
+  else resumeMusic().then(()=>{if(!begun){busy=false;launch.classList.remove('opening');launch.onclick=()=>{if(allowSound())resumeMusic()}}});
  }
  requestAnimationFrame(animate);
 };
